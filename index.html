@@ -192,7 +192,15 @@ function addToPl(t){
   items.push({label:'＋ 新しいプレイリスト',fn:()=>{const p=newPl();if(p){p.ids.push(t.id);savePl();say('「'+p.name+'」を作って追加しました');render()}}});
   sheet('プレイリストに追加',items);
 }
-function trackMenu(t){sheet(t.name,[{label:'プレイリストに追加',fn:()=>addToPl(t)},{label:'この曲を削除',fn:()=>delTrack(t)}])}
+function renameTrack(t){
+  const n=(prompt('曲名を変更(歌詞の検索にも使われます)',t.name)||'').trim();
+  if(!n||n===t.name)return;
+  t.name=n;
+  if(db){try{store('readwrite').put(t)}catch(e){}}
+  if(queue[cur]===t){$('#title').textContent=n;$('#lyq').value=clean(n);if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n,artist:'広告ゼロ プレイヤー'})}
+  render();
+}
+function trackMenu(t){sheet(t.name,[{label:'プレイリストに追加',fn:()=>addToPl(t)},{label:'曲名を変更',fn:()=>renameTrack(t)},{label:'この曲を削除',fn:()=>delTrack(t)}])}
 function plMenu(p){sheet(p.name,[
   {label:'名前を変更',fn:()=>{const n=(prompt('新しい名前',p.name)||'').trim();if(n){p.name=n;savePl();render()}}},
   {label:'プレイリストを削除',fn:()=>{if(confirm('「'+p.name+'」を削除しますか?曲は消えません。')){pls=pls.filter(x=>x!==p);savePl();view='pls';edit=false;render()}}}]);
@@ -237,7 +245,7 @@ function render(){
     mk('chip',edit?'完了':'並べ替え',()=>{edit=!edit;render()}));
   pane.append(act);
   if(!list.length){pane.append(empty('まだ曲がありません。「曲を追加」で入れましょう。'));return}
-  pane.append(rows(list,{play:i=>playFrom(list,i),move:(i,d)=>{mv(p.ids,i,d);savePl();render()},del:i=>{p.ids.splice(i,1);savePl();render()},menu:i=>sheet(list[i].name,[{label:'プレイリストから外す',fn:()=>{p.ids.splice(i,1);savePl();render()}},{label:'ほかのプレイリストに追加',fn:()=>addToPl(list[i])}])}));
+  pane.append(rows(list,{play:i=>playFrom(list,i),move:(i,d)=>{mv(p.ids,i,d);savePl();render()},del:i=>{p.ids.splice(i,1);savePl();render()},menu:i=>sheet(list[i].name,[{label:'プレイリストから外す',fn:()=>{p.ids.splice(i,1);savePl();render()}},{label:'ほかのプレイリストに追加',fn:()=>addToPl(list[i])},{label:'曲名を変更',fn:()=>renameTrack(list[i])}])}));
 }
 $('#tLib').onclick=()=>{view='lib';edit=false;render()};
 $('#tPl').onclick=()=>{view='pls';edit=false;render()};
