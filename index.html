@@ -77,6 +77,8 @@ li .x{width:48px;background:none;border:0;color:var(--sub);cursor:pointer;font-s
 .lines p.on{color:var(--accent);font-size:20px;font-weight:700}
 .lysay{color:var(--sub);font-size:13px;text-align:center;margin:8px 0}
 .ly .chip{display:block;margin:0 auto}
+.lybtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.lybtns .chip{margin:0}
 .tabs{display:flex;gap:8px;margin-bottom:12px}
 .ph{display:flex;align-items:center;gap:8px;margin:0 0 10px}
 .ph b{flex:1;font-size:16px;overflow-wrap:anywhere}
@@ -118,7 +120,7 @@ li .m{width:44px;background:none;border:0;color:var(--sub);cursor:pointer;font-s
     <div id="cands" class="cands"></div>
     <div id="lines" class="lines"></div>
     <p class="lysay" id="lysay" role="status">曲を再生すると、歌詞を自動で探します</p>
-    <button class="chip" id="lrcbtn">LRCファイルを読み込む</button>
+    <div class="lybtns"><button class="chip" id="lypaste">歌詞を貼り付ける</button><button class="chip" id="lrcbtn">LRCファイル</button><button class="chip" id="lyclr">歌詞を消す</button></div>
     <input type="file" id="lrcfile" accept=".lrc,.txt,text/plain" hidden>
   </section>
   <p class="msg" id="msg" role="status"></p>
@@ -195,7 +197,7 @@ function addToPl(t){
 function renameTrack(t){
   const n=(prompt('曲名を変更(歌詞の検索にも使われます)',t.name)||'').trim();
   if(!n||n===t.name)return;
-  t.name=n;
+  t.name=n;t.renamed=true;
   if(db){try{store('readwrite').put(t)}catch(e){}}
   if(queue[cur]===t){$('#title').textContent=n;$('#lyq').value=clean(n);if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n,artist:'広告ゼロ プレイヤー'})}
   render();
@@ -347,9 +349,9 @@ function applyLy(t,text,save){
   if(queue[cur]!==t)return false;
   const parsed=parseLRC(text);
   if(!parsed.length){$('#lysay').textContent='歌詞として読み取れませんでした';return false}
-  ly=parsed;renderLy();$('#cands').innerHTML='';
+  ly=parsed;renderLy();
   $('#lysay').textContent=ly[0].t!=null?'歌詞が曲に合わせて進みます。行をタップするとその位置へ移動します':'時間情報のない歌詞です(同期はしません)';
-  if(save){t.lrc=text;if(db){try{store('readwrite').put(t)}catch(e){}}}
+  if(save){t.lrc=text;delete t.nolyrics;if(db){try{store('readwrite').put(t)}catch(e){}}}
   syncLy();return true;
 }
 function showCands(list,t){
@@ -357,28 +359,37 @@ function showCands(list,t){
   list.forEach(x=>{const b=document.createElement('button');b.textContent=x.trackName+' / '+x.artistName+' ('+fmt(x.duration)+')'+(x.syncedLyrics?'':' 同期なし');b.onclick=()=>applyLy(t,x.syncedLyrics||x.plainLyrics,true);c.append(b)});
 }
 async function searchLy(q,t,auto){
-  if(!q||!t)return;
+  const qs=(Array.isArray(q)?q:[q]).filter(Boolean);
+  if(!qs.length||!t)return;
   const sayL=s=>{if(queue[cur]===t)$('#lysay').textContent=s};
-  sayL('歌詞を検索中…');
+  let list=[];
   try{
-    const ac=new AbortController();const to=setTimeout(()=>ac.abort(),9000);
-    const r=await fetch('https://lrclib.net/api/search?q='+encodeURIComponent(q),{signal:ac.signal});
-    clearTimeout(to);
-    if(!r.ok)throw new Error('http');
-    const list=(await r.json()).filter(x=>x.syncedLyrics||x.plainLyrics);
-    if(queue[cur]!==t)return;
-    if(!list.length){sayL('見つかりませんでした。曲名を直して再検索するか、LRCファイルを読み込んでください');return}
-    const d=a.duration||0;
-    list.sort((x,y)=>(!!y.syncedLyrics-!!x.syncedLyrics)||(Math.abs(x.duration-d)-Math.abs(y.duration-d)));
-    showCands(list.slice(0,5),t);
-    if(auto)applyLy(t,list[0].syncedLyrics||list[0].plainLyrics,true);else sayL('候補から選んでください');
-  }catch(e){sayL('ネットから歌詞を取得できませんでした。LRCファイルを読み込めます')}
+    for(const qq of qs){
+      sayL('歌詞を検索中…('+qq+')');
+      const ac=new AbortController();const to=setTimeout(()=>ac.abort(),9000);
+      const r=await fetch('https://lrclib.net/api/search?q='+encodeURIComponent(qq),{signal:ac.signal});
+      clearTimeout(to);
+      if(!r.ok)throw new Error('http');
+      list=(await r.json()).filter(x=>x.syncedLyrics||x.plainLyrics);
+      if(queue[cur]!==t)return;
+      if(list.length)break;
+    }
+  }catch(e){sayL('ネットから歌詞を取得できませんでした。「歌詞を貼り付ける」か「LRCファイル」を使えます');return}
+  if(!list.length){sayL('自動では見つかりませんでした。曲名を直して再検索するか、「歌詞を貼り付ける」を使ってください');return}
+  const d=a.duration||0;
+  list.sort((x,y)=>(!!y.syncedLyrics-!!x.syncedLyrics)||(Math.abs(x.duration-d)-Math.abs(y.duration-d)));
+  showCands(list.slice(0,5),t);
+  if(auto)applyLy(t,list[0].syncedLyrics||list[0].plainLyrics,true);else sayL('候補から選んでください');
 }
 a.addEventListener('timeupdate',syncLy);
-a.addEventListener('loadedmetadata',()=>{
+a.addEventListener('loadedmetadata',async()=>{
   const t=queue[cur];if(!t)return;
-  const q=clean(t.name);$('#lyq').value=q;
-  if(t.lrc)applyLy(t,t.lrc,false);else searchLy(q,t,true);
+  if(!t.tag)t.tag=await readTags(t.blob);
+  if(queue[cur]!==t)return;
+  const qs=queries(t);$('#lyq').value=qs[0]||clean(t.name);
+  if(t.lrc)applyLy(t,t.lrc,false);
+  else if(t.nolyrics)$('#lysay').textContent='この曲は歌詞なしにしてあります。「歌詞を検索」で探せます';
+  else searchLy(qs,t,true);
 });
 $('#lybtn').onclick=()=>searchLy($('#lyq').value.trim(),queue[cur],false);
 $('#lyq').addEventListener('keydown',e=>{if(e.key==='Enter')$('#lybtn').click()});
@@ -386,6 +397,54 @@ $('#lrcbtn').onclick=()=>{if(cur<0){$('#lysay').textContent='先に曲を再生�
 $('#lrcfile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f&&cur>=0)applyLy(queue[cur],await f.text(),true)};
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+async function readTags(blob){
+  try{
+    const b=new Uint8Array(await blob.slice(0,600000).arrayBuffer());
+    if(b[0]!==73||b[1]!==68||b[2]!==51)return {};
+    const ver=b[3];const sz=(b[6]<<21)|(b[7]<<14)|(b[8]<<7)|b[9];
+    let p=10;const end=Math.min(10+sz,b.length);const out={};
+    while(p+10<=end){
+      const id=String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3]);
+      if(!/^[A-Z0-9]{4}$/.test(id))break;
+      const fs=ver===4?((b[p+4]<<21)|(b[p+5]<<14)|(b[p+6]<<7)|b[p+7]):((b[p+4]<<24)|(b[p+5]<<16)|(b[p+6]<<8)|b[p+7]);
+      if(fs<=0||p+10+fs>b.length)break;
+      if(id==='TIT2'||id==='TPE1'){
+        const enc=b[p+10],d=b.subarray(p+11,p+10+fs);
+        const lab=enc===1?(d[0]===0xFE&&d[1]===0xFF?'utf-16be':'utf-16le'):enc===2?'utf-16be':enc===3?'utf-8':'iso-8859-1';
+        out[id==='TIT2'?'title':'artist']=new TextDecoder(lab).decode(d).replace(/\0/g,'').trim();
+      }
+      p+=10+fs;
+    }
+    return out;
+  }catch(e){return {}}
+}
+function queries(t){
+  const out=[];const add=q=>{q=(q||'').replace(/\s+/g,' ').trim();if(q&&!out.includes(q))out.push(q)};
+  const nm=clean(t.name.normalize('NFKC'));
+  if(!t.renamed&&t.tag&&t.tag.title){add((t.tag.artist||'')+' '+t.tag.title);add(t.tag.title)}
+  add(nm);
+  const raw=t.name.normalize('NFKC').replace(/[\(\[（【][^\)\]）】]*[\)\]）】]/g,' ').replace(/^\d+[\s._-]+/,'');
+  raw.split(/\s+-\s+|\s*[\/|]\s*|_+/).forEach(p=>add(clean(p)));
+  add(nm.replace(/\s*(feat|ft)\.?.*$/i,''));
+  return out.slice(0,6);
+}
+function clearLyrics(){
+  const t=queue[cur];if(!t){$('#lysay').textContent='先に曲を再生してください';return}
+  delete t.lrc;t.nolyrics=true;
+  if(db){try{store('readwrite').put(t)}catch(e){}}
+  ly=[];lyI=-1;box.innerHTML='';
+  $('#lysay').textContent='歌詞を消しました。曲名を直して「歌詞を検索」を押すと、別の歌詞を探せます';
+}
+function pasteLy(){
+  const t=queue[cur];if(!t){$('#lysay').textContent='先に曲を再生してください';return}
+  const b=$('#sb');b.innerHTML='';
+  const h=ce('p','sh');h.textContent='歌詞を貼り付ける(LRC形式なら同期します)';b.append(h);
+  const ta=ce('textarea');ta.rows=10;ta.style.cssText='width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)';
+  ta.value=t.lrc||'';b.append(ta);
+  b.append(mk('si c','保存',()=>{if(ta.value.trim()&&applyLy(t,ta.value,true))closeSheet()}),mk('si c','閉じる',closeSheet));
+  $('#sheet').hidden=false;
+}
+$('#lyclr').onclick=clearLyrics;$('#lypaste').onclick=pasteLy;
 load().then(()=>{applyOrder();render()});
 </script>
 </body>
