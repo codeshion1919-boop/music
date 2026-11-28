@@ -221,7 +221,7 @@ function render(){
   const pane=$('#pane');pane.innerHTML='';
   $('#tLib').setAttribute('aria-pressed',view==='lib');$('#tPl').setAttribute('aria-pressed',view!=='lib');
   if(view==='lib'){
-    pane.append(head('すべての曲 ('+tracks.length+')',[mk('mini',edit?'完了':'並べ替え',()=>{edit=!edit;render()})]));
+    pane.append(head('すべての曲 ('+tracks.length+')',[mk('mini','歌詞を一括取得',()=>bulkLy(tracks)),mk('mini',edit?'完了':'並べ替え',()=>{edit=!edit;render()})]));
     if(!tracks.length){pane.append(empty('「曲を追加」から音楽ファイルを選ぶと、ここに並びます。'));return}
     pane.append(rows(tracks,{play:i=>playFrom(tracks,i),move:(i,d)=>{mv(tracks,i,d);saveOrder();render()},del:i=>delTrack(tracks[i]),menu:i=>trackMenu(tracks[i])}));
     return;
@@ -244,6 +244,7 @@ function render(){
     mk('chip add','▶ 再生',()=>{shuffle=false;$('#shuf').setAttribute('aria-pressed',false);playFrom(list,0)}),
     mk('chip','シャッフル再生',()=>{shuffle=true;$('#shuf').setAttribute('aria-pressed',true);playFrom(list,Math.floor(Math.random()*list.length))}),
     mk('chip','曲を追加',()=>pickSongs(p)),
+    mk('chip','歌詞を一括取得',()=>bulkLy(list)),
     mk('chip',edit?'完了':'並べ替え',()=>{edit=!edit;render()}));
   pane.append(act);
   if(!list.length){pane.append(empty('まだ曲がありません。「曲を追加」で入れましょう。'));return}
@@ -443,6 +444,47 @@ function pasteLy(){
   ta.value=t.lrc||'';b.append(ta);
   b.append(mk('si c','保存',()=>{if(ta.value.trim()&&applyLy(t,ta.value,true))closeSheet()}),mk('si c','閉じる',closeSheet));
   $('#sheet').hidden=false;
+}
+function getDur(blob){return new Promise(r=>{const u=URL.createObjectURL(blob);const x=new Audio();x.preload='metadata';const done=v=>{URL.revokeObjectURL(u);r(v)};x.onloadedmetadata=()=>done(x.duration||0);x.onerror=()=>done(0);setTimeout(()=>done(0),4000);x.src=u})}
+const HORMONE=/ホルモン|hormone/i;
+async function findLy(t,hint){
+  if(!t.tag)t.tag=await readTags(t.blob);
+  const d=await getDur(t.blob);
+  const isH=HORMONE.test(hint);
+  const artists=hint?(isH?['マキシマム ザ ホルモン','MAXIMUM THE HORMONE']:[hint]):[];
+  const title=(!t.renamed&&t.tag&&t.tag.title)?t.tag.title:clean(t.name.normalize('NFKC'));
+  const base=queries(t);const qs=[];const add=q=>{q=(q||'').trim();if(q&&!qs.includes(q))qs.push(q)};
+  artists.forEach(x=>add(x+' '+title));base.forEach(add);artists.forEach(x=>add(x+' '+base[0]));
+  const okA=x=>!hint||(isH?HORMONE.test(x.artistName||''):(x.artistName||'').toLowerCase().includes(hint.toLowerCase()));
+  for(const q of qs.slice(0,6)){
+    let list;
+    try{const ac=new AbortController();const to=setTimeout(()=>ac.abort(),9000);const r=await fetch('https://lrclib.net/api/search?q='+encodeURIComponent(q),{signal:ac.signal});clearTimeout(to);if(!r.ok)continue;list=await r.json()}catch(e){if(q===qs[0])return 'net';continue}
+    list=list.filter(x=>(x.syncedLyrics||x.plainLyrics)&&okA(x)&&(!d||Math.abs(x.duration-d)<=8));
+    if(!list.length)continue;
+    list.sort((x,y)=>(!!y.syncedLyrics-!!x.syncedLyrics)||(Math.abs(x.duration-d)-Math.abs(y.duration-d)));
+    return list[0].syncedLyrics||list[0].plainLyrics;
+  }
+  return null;
+}
+let bulkBusy=false;
+async function bulkLy(list){
+  if(bulkBusy){say('いま一括取得中です');return}
+  const todo=list.filter(t=>!t.lrc&&!t.nolyrics);
+  if(!todo.length){say('歌詞がまだない曲はありません');return}
+  const hint=prompt('アーティスト名を入れると見つかりやすくなります(空でもOK)\n例: マキシマム ザ ホルモン\n'+todo.length+'曲を探します。数分かかることがあります。','');
+  if(hint===null)return;
+  bulkBusy=true;let ok=0;const miss=[];
+  for(let n=0;n<todo.length;n++){
+    const t=todo[n];
+    say('歌詞を探しています '+(n+1)+' / '+todo.length+':'+t.name);
+    const r=await findLy(t,hint.trim());
+    if(r==='net'){say('ネットにつながらないため中止しました');bulkBusy=false;return}
+    if(r){t.lrc=r;if(db){try{store('readwrite').put(t)}catch(e){}}ok++;if(queue[cur]===t)applyLy(t,r,false)}else miss.push(t);
+    await new Promise(x=>setTimeout(x,400));
+  }
+  bulkBusy=false;
+  say(ok+'曲に歌詞を入れました。見つからなかった曲: '+miss.length+'曲');
+  if(miss.length)sheet('見つからなかった曲('+miss.length+')。タップで再生して、貼り付けやLRCで入れられます',miss.map(t=>({label:t.name,fn:()=>playFrom(list,list.indexOf(t))})));
 }
 $('#lyclr').onclick=clearLyrics;$('#lypaste').onclick=pasteLy;
 load().then(()=>{applyOrder();render()});
